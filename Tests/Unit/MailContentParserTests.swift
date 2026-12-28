@@ -68,6 +68,21 @@ final class MailContentParserTests: XCTestCase {
         XCTAssertEqual(MailContentParser.stripQuotedContent(from: "\n  "), "")
     }
 
+    func testEnglishQuoteAttributionKeepsWhitespaceAndCaseCompatibility() {
+        for attribution in ["ON \tJohn\u{00A0} WROTE \t: trailing text", "On   wrote:"] {
+            XCTAssertEqual(MailContentParser.stripQuotedContent(from: "Draft\n\(attribution)\nOld message."), "Draft")
+        }
+        XCTAssertEqual(MailContentParser.stripQuotedContent(from: "On  wrote:"), "On  wrote:")
+    }
+
+    func testWhitespaceHeavyEnglishNonQuoteRemainsIntact() {
+        let text = "On" + String(repeating: " \t", count: 1024) + "wrote yesterday."
+        let started = ProcessInfo.processInfo.systemUptime
+        let result = MailContentParser.stripQuotedContent(from: text)
+        XCTAssertEqual(result, text)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 2, "Quote stripping must not retry whitespace partitions")
+    }
+
     func testLongUnquotedLinesRemainIntactWithoutQuadraticScanning() {
         for repetitions in [4, 50, 1300] {
             let text = String(repeating: "We are reviewing the report tomorrow. ", count: repetitions)
