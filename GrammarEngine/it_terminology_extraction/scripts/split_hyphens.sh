@@ -47,7 +47,7 @@ num_valid=$(wc -l < "$PATTERN_FILE")
 while IFS= read -r term; do
     if [[ "$term" == *-* ]]; then
         # Check if this term is in our valid list
-        if grep -Fxq "$term" "$PATTERN_FILE"; then
+        if grep -Fxq -e "$term" "$PATTERN_FILE"; then
             # Keep valid hyphenated term
             echo "$term"
         else
