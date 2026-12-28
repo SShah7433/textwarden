@@ -876,7 +876,9 @@ class MailContentParser: ContentParser {
             let patterns = [
                 // === ENGLISH ===
                 // "On Dec 14, 2025, at 17:31, John wrote:"
-                #"^On\s+.+\s+wrote\s*:"#,
+                // One whitespace per separator is enough: .+ can absorb any extra
+                // whitespace on the line without retrying partitions of the same run.
+                #"^On\s.+\swrote\s*:"#,
 
                 // === GERMAN (Deutsch) ===
                 // "Am 14.12.2025 um 17:31 schrieb John:"
