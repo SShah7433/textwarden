@@ -119,4 +119,51 @@ printf 0123456789 > "$tmp/releases/TextWarden-0.9.1-Universal.dmg"
 run_case none 0.9.1 'verify-sparkle check-image validate open attach check-app execute detach publish' upload
 run_case verify-sparkle 0.9.1 '' upload
 run_case execute 0.9.1 '' upload
+
+# Exercise both real Python stages with literal metadata from a disposable Git history.
+(
+    source "$(dirname "$0")/release.sh"
+    PROJECT_ROOT="$tmp/"'notes "fixture"'
+    mkdir "$PROJECT_ROOT"
+    cd "$PROJECT_ROOT"
+    git init -q
+    subject=$(cat <<'TEXT'
+fix: preserve ''' and "quotes", \n and \u0027 café
+TEXT
+)
+    author=$(cat <<'TEXT'
+O'''Reilly \n \x27
+TEXT
+)
+    GIT_AUTHOR_NAME="$author" GIT_AUTHOR_EMAIL=test@example.invalid \
+        GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=test@example.invalid \
+        git -c commit.gpgSign=false commit -q --allow-empty -m "$subject"
+    gh() { return 1; } # Exercise the local author fallback without network access.
+    stat() {
+        [[ "$1" == -f%z ]] || return 1
+        wc -c < "$2" | tr -d '[:space:]'
+    }
+
+    printf '%s\n' '<rss><channel><title>TextWarden</title></channel></rss>' > appcast.xml
+    printf 0123456789 > release.dmg
+    notes=$(generate_release_notes "")
+    update_appcast 0.9.2-beta.1 56 release.dmg example "$notes" true beta
+
+    python3 - "$subject" "$author" "$(git rev-parse --short HEAD)" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+subject, author, commit = sys.argv[1:]
+item = ET.parse('appcast.xml').find('./channel/item')
+link = f'<a href="https://github.com/PhilipSchmid/textwarden/commit/{commit}"><code>{commit}</code></a>'
+assert item.findtext('description') == (
+    f"<h3>What&#x27;s Changed</h3>\n<ul>\n<li>{subject} ({link}) by {author}</li>\n</ul>"
+)
+sparkle = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+assert item.findtext(sparkle + 'shortVersionString') == '0.9.2-beta.1'
+assert item.findtext(sparkle + 'channel') == 'experimental'
+assert item.find('enclosure').get('length') == '10'
+assert item.find('enclosure').get(sparkle + 'edSignature') == 'example'
+PY
+)
 echo "Release packaging checks passed"
