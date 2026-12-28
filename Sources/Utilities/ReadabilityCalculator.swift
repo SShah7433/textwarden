@@ -236,49 +236,62 @@ final class ReadabilityCalculator: Sendable {
             "e.g", "i.e", "viz", "cf",
         ])
 
+        let maxAbbreviationBytes = abbreviations.map { $0.utf8.count }.max() ?? 0
+
+        func matchesAbbreviation(_ bytes: String.UTF8View, prefixLength: Int) -> Bool {
+            guard prefixLength > 0, prefixLength <= maxAbbreviationBytes else { return false }
+            return abbreviations.contains(String(decoding: bytes.prefix(prefixLength), as: UTF8.self))
+        }
+
         var count = 0
-        var i = text.startIndex
+        var runStart = text.startIndex
+        var hasPeriod = false
 
-        while i < text.endIndex {
-            let char = text[i]
+        // Normalize a run once, then classify its periods by prefix length.
+        // Keeping the first cleaned grapheme preserves initials even when removing
+        // a period lets adjacent Unicode letters form a single grapheme.
+        func countPeriods(in run: Substring) -> Int {
+            let word = run.lowercased()
+            let rawBytes = word.utf8
+            let period = UInt8(ascii: ".")
+            let cleanWord = String(decoding: rawBytes.filter { $0 != period }, as: UTF8.self)
+            let initialBytes = cleanWord.first?.utf8.count ?? 0
+            let cleanBytes = cleanWord.utf8
+            var rawLength = 0
+            var cleanLength = 0
+            var endings = 0
 
-            if char == "." || char == "!" || char == "?" {
-                // Check if this is likely a sentence ending
-                var isAbbreviation = false
-
+            for char in word {
                 if char == "." {
-                    // Look back for potential abbreviation
-                    var wordStart = i
-                    while wordStart > text.startIndex {
-                        let prevIndex = text.index(before: wordStart)
-                        let prevChar = text[prevIndex]
-                        if prevChar.isLetter || prevChar == "." {
-                            wordStart = prevIndex
-                        } else {
-                            break
-                        }
-                    }
-
-                    if wordStart < i {
-                        let word = String(text[wordStart ..< i]).lowercased()
-                        // Remove any embedded periods for abbreviation check
-                        let cleanWord = word.replacingOccurrences(of: ".", with: "")
-                        isAbbreviation = abbreviations.contains(cleanWord) || abbreviations.contains(word)
-
-                        // Also check for single letter abbreviations (initials)
-                        if cleanWord.count == 1 {
-                            isAbbreviation = true
-                        }
+                    let isInitial = cleanLength > 0 && cleanLength <= initialBytes
+                    if !isInitial,
+                       !matchesAbbreviation(rawBytes, prefixLength: rawLength),
+                       !matchesAbbreviation(cleanBytes, prefixLength: cleanLength)
+                    {
+                        endings += 1
                     }
                 }
-
-                if !isAbbreviation {
-                    count += 1
+                for byte in char.utf8 {
+                    rawLength += 1
+                    if byte != period { cleanLength += 1 }
                 }
             }
 
-            i = text.index(after: i)
+            return endings
         }
+
+        for i in text.indices {
+            let char = text[i]
+            if char == "." {
+                hasPeriod = true
+            } else if !char.isLetter {
+                if hasPeriod { count += countPeriods(in: text[runStart ..< i]) }
+                if char == "!" || char == "?" { count += 1 }
+                runStart = text.index(after: i)
+                hasPeriod = false
+            }
+        }
+        if hasPeriod { count += countPeriods(in: text[runStart...]) }
 
         // If no sentence-ending punctuation found but text has words, count as 1 sentence
         if count == 0, wordCount(text) > 0 {

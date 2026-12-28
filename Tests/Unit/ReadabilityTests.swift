@@ -141,6 +141,16 @@ final class ReadabilityTests: XCTestCase {
         XCTAssertEqual(calculator.sentenceCount("I live on Main St. in the city."), 1)
     }
 
+    func testSentenceCount_AbbreviationsInPeriodRuns() {
+        XCTAssertEqual(calculator.sentenceCount("D..R... Smith met É... today!"), 1)
+        XCTAssertEqual(calculator.sentenceCount("See e.g. this example?"), 1)
+        XCTAssertEqual(calculator.sentenceCount("See eg. this example?"), 2)
+        XCTAssertEqual(calculator.sentenceCount("See e..g. this example?"), 2)
+        XCTAssertEqual(calculator.sentenceCount("word.Dr. Next."), 3)
+        // Removing the period between the Hangul jamo forms one initial.
+        XCTAssertEqual(calculator.sentenceCount("ᄀ.ᅡ. Next."), 1)
+    }
+
     func testSentenceCount_NoEnding() {
         // Text without sentence-ending punctuation counts as 1
         XCTAssertEqual(calculator.sentenceCount("Hello world"), 1)
