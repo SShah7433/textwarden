@@ -2211,6 +2211,7 @@ class SlackContentParser: ContentParser {
     }
 
     /// Reset all state (call when monitoring a new element)
+    @MainActor
     func resetState() {
         cachedExclusions = []
         exclusionTextHash = 0
@@ -2227,19 +2228,26 @@ class SlackContentParser: ContentParser {
 
     /// Start monitoring the clipboard for Quill Delta data
     /// This allows us to capture exclusions when the user copies text from Slack
-    func startClipboardMonitoring(for text: String) {
-        guard clipboardMonitorTimer == nil else { return }
+    @MainActor
+    func startClipboardMonitoring(for text: String, isAuthorized: @escaping @MainActor () -> Bool) {
+        guard clipboardMonitorTimer == nil, isAuthorized() else { return }
 
+        logClipboardContents()
         lastClipboardChangeCount = NSPasteboard.general.changeCount
         Logger.info("SlackContentParser: Starting clipboard monitoring (initial change count: \(lastClipboardChangeCount))", category: Logger.analysis)
 
-        clipboardMonitorTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            self?.checkClipboardForQuillDelta(text: text)
+        clipboardMonitorTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+            // The timer is installed on the main run loop, where session changes also run.
+            MainActor.assumeIsolated {
+                guard let self, clipboardMonitorTimer === timer, isAuthorized() else { return }
+                checkClipboardForQuillDelta(text: text)
+            }
         }
     }
 
     /// Stop clipboard monitoring
-    func stopClipboardMonitoring() {
+    @MainActor
+    private func stopClipboardMonitoring() {
         clipboardMonitorTimer?.invalidate()
         clipboardMonitorTimer = nil
     }
@@ -2293,7 +2301,7 @@ class SlackContentParser: ContentParser {
     }
 
     /// Log current clipboard state for debugging (without exposing content)
-    func logClipboardContents() {
+    private func logClipboardContents() {
         let pasteboard = NSPasteboard.general
 
         guard let types = pasteboard.types else {

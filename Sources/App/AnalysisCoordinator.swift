@@ -164,7 +164,13 @@ class AnalysisCoordinator: ObservableObject {
     @Published var currentSegment: TextSegment?
 
     /// Currently monitored application context
-    var monitoredContext: ApplicationContext?
+    var monitoredContext: ApplicationContext? {
+        willSet {
+            if monitoredContext != newValue {
+                resetSlackParser()
+            }
+        }
+    }
 
     /// Current browser URL (only populated when monitoring a browser)
     private var currentBrowserURL: URL?
@@ -1424,7 +1430,7 @@ class AnalysisCoordinator: ObservableObject {
             Logger.debug("AnalysisCoordinator: App switched to \(context.applicationName) (\(context.bundleIdentifier))", category: Logger.analysis)
 
             // Check if this is the same app we're already monitoring
-            let isSameApp = monitoredContext?.bundleIdentifier == context.bundleIdentifier
+            let isSameApp = monitoredContext == context
 
             // CRITICAL: Stop monitoring the previous app to prevent delayed AX notifications
             // from showing overlays for the old app after switching
@@ -1776,16 +1782,25 @@ class AnalysisCoordinator: ObservableObject {
         if appConfig.parserType == .slack {
             Logger.info("AnalysisCoordinator: Starting Slack clipboard monitoring", category: Logger.analysis)
             if let slackParser = contentParserFactory.parser(for: context.bundleIdentifier) as? SlackContentParser {
-                // Log current clipboard contents for debugging
-                slackParser.logClipboardContents()
-                // Start continuous clipboard monitoring to detect when user copies
-                // This captures Quill Delta data containing mentions, channels, etc.
-                slackParser.startClipboardMonitoring(for: "")
+                slackParser.startClipboardMonitoring(for: "") { [weak self] in
+                    guard let self, monitoredContext == context,
+                          NSWorkspace.shared.frontmostApplication?.processIdentifier == context.processID
+                    else { return false }
+                    return runtimeHealthDecision(for: context).allowsMonitoring && AXIsProcessTrusted()
+                }
 
                 // Verify our Pickle format is correct (one-time on startup)
                 let roundtripOK = slackParser.verifyPickleRoundtrip()
                 Logger.info("AnalysisCoordinator: Slack Pickle roundtrip test: \(roundtripOK ? "PASSED" : "FAILED")", category: Logger.analysis)
             }
+        }
+    }
+
+    private func resetSlackParser() {
+        if let context = monitoredContext,
+           let slackParser = contentParserFactory.parser(for: context.bundleIdentifier) as? SlackContentParser
+        {
+            slackParser.resetState()
         }
     }
 
@@ -1802,12 +1817,7 @@ class AnalysisCoordinator: ObservableObject {
         typingDetector.currentBundleID = nil
         typingDetector.reset()
 
-        // Reset Slack parser state (clipboard monitoring, exclusion cache)
-        if let context = monitoredContext,
-           let slackParser = contentParserFactory.parser(for: context.bundleIdentifier) as? SlackContentParser
-        {
-            slackParser.resetState()
-        }
+        resetSlackParser()
 
         // Only clear style state if not in a manual style check
         // During manual style check, preserve results so user sees them when returning
