@@ -9,6 +9,8 @@ crate-type = ["staticlib"]
 [dependencies]
 # Harper 3.4.0 with archive security fixes; see ../CONTRIBUTING.md.
 harper-core = { git = "https://github.com/PhilipSchmid/harper", rev = "a2cd7fa905e021b29fc89bd4262be3a2bfc9cbc2" }
+# Security floor for Harper's Markdown parser: RUSTSEC-2026-0414 and RUSTSEC-2026-0433.
+pulldown-cmark = { version = "0.13.6", default-features = false }
 swift-bridge = "0.1.59"
 uuid = { version = "1.0", features = ["v4"] }
 whatlang = "0.18.0"
