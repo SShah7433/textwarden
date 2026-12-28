@@ -203,10 +203,10 @@ generate_release_notes() {
             if api_response=$(gh api "repos/$GITHUB_REPO/commits/$hash" --jq '.author.login' 2>/dev/null) &&
                 [[ -n "$api_response" && "$api_response" != "null" && ! "$api_response" =~ [[:space:]] && ! "$api_response" =~ ^\{.*\}$ ]]; then
                 # Valid GitHub username - use @mention
-                echo "- $subject ([\`$hash\`](https://github.com/$GITHUB_REPO/commit/$hash)) by @$api_response"
+                printf '%s\n' "- $subject ([\`$hash\`](https://github.com/$GITHUB_REPO/commit/$hash)) by @$api_response"
             else
                 # API failed (commit not pushed) or no GitHub account linked - use plain name
-                echo "- $subject ([\`$hash\`](https://github.com/$GITHUB_REPO/commit/$hash)) by $local_author"
+                printf '%s\n' "- $subject ([\`$hash\`](https://github.com/$GITHUB_REPO/commit/$hash)) by $local_author"
             fi
         done
 }
@@ -526,11 +526,13 @@ sign_update() {
 convert_markdown_to_html() {
     local markdown="$1"
 
-    python3 << PYEOF
+    # Keep note text on fd 3 so stdin contains only fixed Python source.
+    printf '%s' "$markdown" | python3 - 3<&0 <<'PYEOF'
 import re
 import html
 
-md = '''$markdown'''
+with open(3, encoding='utf-8') as notes:
+    md = notes.read()
 
 # Split into lines for processing
 lines = md.strip().split('\n')
@@ -614,16 +616,19 @@ update_appcast() {
     fi
 
     # Convert release notes markdown to HTML for Sparkle
-    local html_notes=$(convert_markdown_to_html "$release_notes")
+    local html_notes
+    html_notes=$(convert_markdown_to_html "$release_notes") || return 1
 
     # Use Python for reliable XML manipulation
-    python3 << EOF
+    printf '%s' "$html_notes" | python3 - "$appcast" "$version" "$pub_date" "$build" \
+        "$channel_element" "$download_url" "$dmg_size" "$signature" 3<&0 <<'PYEOF'
+import sys
 import xml.etree.ElementTree as ET
-from datetime import datetime
-import html
+
+appcast, version, pub_date, build, channel_name, download_url, dmg_size, signature = sys.argv[1:]
 
 # Parse appcast
-tree = ET.parse("$appcast")
+tree = ET.parse(appcast)
 root = tree.getroot()
 
 # Define Sparkle namespace
@@ -648,56 +653,55 @@ for i, child in enumerate(channel):
 item = ET.Element('item')
 
 title = ET.SubElement(item, 'title')
-title.text = "$version"
+title.text = version
 
 pubDate = ET.SubElement(item, 'pubDate')
-pubDate.text = "$pub_date"
+pubDate.text = pub_date
 
 sparkle_version = ET.SubElement(item, '{http://www.andymatuschak.org/xml-namespaces/sparkle}version')
-sparkle_version.text = "$build"
+sparkle_version.text = build
 
 short_version = ET.SubElement(item, '{http://www.andymatuschak.org/xml-namespaces/sparkle}shortVersionString')
-short_version.text = "$version"
+short_version.text = version
 
 min_sys = ET.SubElement(item, '{http://www.andymatuschak.org/xml-namespaces/sparkle}minimumSystemVersion')
 min_sys.text = "14.0"
 
-channel_elem_value = "$channel_element"
-if channel_elem_value:
+if channel_name:
     sparkle_channel = ET.SubElement(item, '{http://www.andymatuschak.org/xml-namespaces/sparkle}channel')
-    sparkle_channel.text = channel_elem_value
+    sparkle_channel.text = channel_name
 
 desc = ET.SubElement(item, 'description')
 # Embed the HTML release notes
-html_notes = '''$html_notes'''
-desc.text = html_notes
+with open(3, encoding='utf-8') as notes:
+    desc.text = notes.read()
 
 enclosure = ET.SubElement(item, 'enclosure')
-enclosure.set('url', "$download_url")
-enclosure.set('length', "$dmg_size")
+enclosure.set('url', download_url)
+enclosure.set('length', dmg_size)
 enclosure.set('type', 'application/octet-stream')
-enclosure.set('{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature', "$signature")
+enclosure.set('{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature', signature)
 
 # Insert at position
 channel.insert(insert_idx, item)
 
 # Write with proper formatting
-tree.write("$appcast", encoding='unicode', xml_declaration=True)
+tree.write(appcast, encoding='unicode', xml_declaration=True)
 
 # Pretty print by re-reading and formatting
 import xml.dom.minidom
-with open("$appcast", 'r') as f:
+with open(appcast, 'r') as f:
     content = f.read()
 dom = xml.dom.minidom.parseString(content)
 pretty = dom.toprettyxml(indent="    ")
 # Remove extra blank lines and fix declaration
 lines = [l for l in pretty.split('\n') if l.strip()]
 lines[0] = '<?xml version="1.0" encoding="UTF-8"?>'
-with open("$appcast", 'w') as f:
+with open(appcast, 'w') as f:
     f.write('\n'.join(lines))
 
 print("Appcast updated successfully")
-EOF
+PYEOF
 
     echo -e "${GREEN}Appcast updated${NC}"
 }
